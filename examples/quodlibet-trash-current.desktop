@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Quod Libet: Trash Current Track
+Comment=Ask Quod Libet to move the current track to the trash
+Icon=user-trash
+Exec=/usr/bin/gdbus call --session --dest io.github.quodlibet.TrashCurrent --object-path /io/github/quodlibet/TrashCurrent --method io.github.quodlibet.TrashCurrent.TrashCurrent
+Terminal=false
+StartupNotify=false
+X-KDE-GlobalAccel-CommandShortcut=true
