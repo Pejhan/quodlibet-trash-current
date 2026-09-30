@@ -6,7 +6,7 @@
 import os
 import sys
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import ANY, Mock, patch
 
 import pytest
 
@@ -50,7 +50,7 @@ class TTrashCurrent(TestCase):
         run_gtk_loop()
         self.app.window.present.assert_called_once_with()
         self.trash_songs.assert_called_once_with(
-            self.app.window, [self.song], self.app.library.librarian
+            self.app.window, [self.song], ANY
         )
 
     def test_no_current_track(self):
@@ -104,8 +104,11 @@ class TTrashCurrent(TestCase):
 
     def _confirm_file(self, response):
         fd, filename = mkstemp(suffix=".ogg")
-        os.close(fd)
-        self.app.player.song = AudioFile({"~filename": filename})
+        with os.fdopen(fd, "wb") as output:
+            output.write(b"x" * 4096)
+        self.app.player.song = AudioFile(
+            {"~filename": filename, "~#filesize": 1, "~#length": 180.5}
+        )
         self.app.window = Gtk.Window()
         try:
             self.trash_patch.stop()
@@ -121,6 +124,7 @@ class TTrashCurrent(TestCase):
     def test_confirmation_removes_file_and_updates_library(self):
         filename = self._confirm_file(TrashDialog.RESPONSE_TRASH)
         assert not os.path.exists(filename)
+        assert trash_current._totals.get() == (4096, 180.5)
         self.app.library.librarian.remove.assert_called_once_with(
             [self.app.player.song]
         )
@@ -128,7 +132,83 @@ class TTrashCurrent(TestCase):
     def test_cancel_keeps_file_and_library(self):
         filename = self._confirm_file(Gtk.ResponseType.CANCEL)
         assert os.path.exists(filename)
+        assert trash_current._totals.get() == (0, 0)
         self.app.library.librarian.remove.assert_not_called()
+
+    def test_totals_accumulate_for_successful_deletions(self):
+        self._confirm_file(TrashDialog.RESPONSE_TRASH)
+        self._confirm_file(TrashDialog.RESPONSE_TRASH)
+        assert trash_current._totals.get() == (8192, 361)
+
+    def test_failed_trash_does_not_increase_totals(self):
+        with (
+            patch.object(
+                trash_current.trash, "trash",
+                side_effect=trash_current.trash.TrashError("Trash unavailable"),
+            ),
+            patch("quodlibet.qltk.delete.ErrorMessage"),
+        ):
+            filename = self._confirm_file(TrashDialog.RESPONSE_TRASH)
+        assert os.path.exists(filename)
+        assert trash_current._totals.get() == (0, 0)
+        self.app.library.librarian.remove.assert_not_called()
+
+    def test_totals_update_open_preferences_after_deletion(self):
+        with patch.object(trash_current, "KDEShortcut") as backend:
+            backend.return_value.get.return_value = []
+            prefs = trash_current.ShortcutPreferences()
+        try:
+            assert "0.0 MB" in prefs.totals_label.get_text()
+            self._confirm_file(TrashDialog.RESPONSE_TRASH)
+            assert prefs.totals_label.get_text() == (
+                "So far you've saved 0.0 MB of storage amounting to 3.0 mins"
+            )
+        finally:
+            prefs.destroy()
+
+    def test_missing_metadata_defaults_to_zero(self):
+        def confirm(parent, songs, librarian):
+            librarian.remove(songs)
+
+        self.trash_songs.side_effect = confirm
+        self.service._confirm(self.song)
+        assert trash_current._totals.get() == (0, 0)
+        self.app.library.librarian.remove.assert_called_once_with([self.song])
+
+
+class TDeletionTotals(TestCase):
+    def setUp(self):
+        config.init()
+
+    def tearDown(self):
+        config.quit()
+
+    def test_display_units(self):
+        for size, seconds, expected in (
+            (0, 0, "0.0 MB of storage amounting to 0.0 mins"),
+            (250_000_000, 1800, "250.0 MB of storage amounting to 30.0 mins"),
+            (1_000_000_000, 3600, "1.0 GB of storage amounting to 1.0 Hrs"),
+            (1_500_000_000, 5400, "1.5 GB of storage amounting to 1.5 Hrs"),
+            (1_000_000_000, 60, "1.0 GB of storage amounting to 1.0 mins"),
+            (1_000_000, 3600, "1.0 MB of storage amounting to 1.0 Hrs"),
+        ):
+            with self.subTest(size=size, seconds=seconds):
+                config.set("plugins", "trash_current_saved_bytes", size)
+                config.set("plugins", "trash_current_saved_seconds", seconds)
+                assert trash_current._totals.text() == "So far you've saved " + expected
+
+    def test_totals_persist_and_continue_after_restart(self):
+        fd, filename = mkstemp()
+        os.close(fd)
+        config.save(filename)
+        config.init(filename)
+        trash_current._totals.add(2_000_000, 90.5)
+        config.quit()
+        config.init(filename)
+        restarted_totals = trash_current.DeletionTotals()
+        assert restarted_totals.get() == (2_000_000, 90.5)
+        restarted_totals.add(3_000_000, 120)
+        assert restarted_totals.get() == (5_000_000, 210.5)
 
 
 class TShortcutKeys(TestCase):
@@ -159,6 +239,7 @@ class TShortcutKeys(TestCase):
 
 class TKDEShortcut(TestCase):
     def setUp(self):
+        config.init()
         self.keys = [0x13000007]
         self.api = Mock()
         self.api.shortcut.side_effect = lambda action: list(self.keys)
@@ -186,6 +267,7 @@ class TKDEShortcut(TestCase):
         self.install_patch.stop()
         self.bus_patch.stop()
         self.interface_patch.stop()
+        config.quit()
 
     def test_opening_preserves_existing_shortcut(self):
         trash_current.KDEShortcut()
@@ -260,6 +342,7 @@ class TKDEShortcut(TestCase):
         prefs = trash_current.ShortcutPreferences()
         try:
             assert not prefs.entry.is_sensitive()
+            assert "0.0 MB" in prefs.totals_label.get_text()
             assert "requires KDE Plasma" in prefs.status.get_text()
             self.api.setShortcut.assert_not_called()
         finally:

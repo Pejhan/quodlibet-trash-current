@@ -6,12 +6,13 @@
 """Expose the normal trash confirmation for the current track over D-Bus."""
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import dbus
 import dbus.service
-from gi.repository import GLib, Gtk
+from gi.repository import GLib, GObject, Gtk
 
-from quodlibet import _, app, print_w
+from quodlibet import _, app, config, print_w
 from quodlibet.plugins.events import EventPlugin
 from quodlibet.qltk.delete import trash_songs
 from quodlibet.util import trash
@@ -19,6 +20,44 @@ from quodlibet.util import trash
 
 BUS_NAME = "io.github.quodlibet.TrashCurrent"
 OBJECT_PATH = "/io/github/quodlibet/TrashCurrent"
+
+
+class DeletionTotals(GObject.GObject):
+    __gsignals__ = {"changed": (GObject.SignalFlags.RUN_LAST, None, ())}
+
+    def get(self):
+        return (
+            config.getint("plugins", "trash_current_saved_bytes", 0),
+            config.getfloat("plugins", "trash_current_saved_seconds", 0.0),
+        )
+
+    def add(self, size, duration):
+        saved_bytes, saved_seconds = self.get()
+        config.set("plugins", "trash_current_saved_bytes", saved_bytes + size)
+        config.set("plugins", "trash_current_saved_seconds", saved_seconds + duration)
+        config.save()
+        self.emit("changed")
+
+    def text(self):
+        size, duration = self.get()
+        storage = (
+            _("%.1f GB") % (size / 1_000_000_000)
+            if size >= 1_000_000_000
+            else _("%.1f MB") % (size / 1_000_000)
+        )
+        time = (
+            _("%.1f Hrs") % (duration / 3600)
+            if duration >= 3600
+            else _("%.1f mins") % (duration / 60)
+        )
+        return _(
+            "So far you've saved %(storage)s of storage amounting to %(duration)s."
+            "\r\n\r\n"
+            "🎉 I know, right?"
+        ) % {"storage": storage, "duration": time}
+
+
+_totals = DeletionTotals()
 
 
 # Qt key values used by KDE's shortcut service. Printable keys use Unicode.
@@ -200,6 +239,17 @@ class ShortcutPreferences(Gtk.Box):
         self.status.set_line_wrap(True)
         self.status.set_max_width_chars(55)
         self.pack_start(self.status, False, False, 0)
+
+        self.totals_label = Gtk.Label(label=_totals.text(), xalign=0)
+        self.totals_label.set_line_wrap(True)
+        self.totals_label.set_margin_top(12)
+        self.totals_label.set_max_width_chars(55)
+        self.pack_start(self.totals_label, False, False, 0)
+        handler = _totals.connect(
+            "changed", lambda totals: self.totals_label.set_text(totals.text())
+        )
+        self.connect("destroy", lambda *_: _totals.disconnect(handler))
+
         self.apply_button.connect(
             "clicked", lambda *_: self._save(self.entry.get_text())
         )
@@ -263,8 +313,23 @@ class TrashCurrentService(dbus.service.Object):
         try:
             # Do not fall back to permanent deletion if settings changed.
             if trash.use_trash():
+                # Capture metadata while the file still exists. The helper only
+                # calls remove() for successfully trashed songs; its return value
+                # cannot distinguish success from cancellation or failure.
+                try:
+                    size = Path(song("~filename")).stat().st_size
+                except OSError:
+                    size = max(0, song("~#filesize", 0))
+                duration = max(0, song("~#length", 0))
+                librarian = app.library.librarian
+
+                def removed(songs):
+                    librarian.remove(songs)
+                    if song in songs:
+                        _totals.add(size, duration)
+
                 app.window.present()
-                trash_songs(app.window, [song], app.library.librarian)
+                trash_songs(app.window, [song], SimpleNamespace(remove=removed))
         finally:
             self._busy = False
         return GLib.SOURCE_REMOVE

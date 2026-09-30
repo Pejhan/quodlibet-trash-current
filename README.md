@@ -25,6 +25,14 @@ Canceling confirmation leaves the file and library unchanged; repeated requests
 are ignored while confirmation is pending. Disabling the plugin retains its
 saved shortcut.
 
+The plugin preferences show a running total: “So far you've saved X MB/GB of
+storage amounting to Y mins/Hrs”. Each track successfully trashed through this
+plugin adds its file size and duration; canceled or failed attempts add nothing.
+Totals update immediately and persist across restarts. Storage uses MB below
+1,000 MB and GB from that point; duration uses minutes below an hour and hours
+from that point. Counting starts when this version is installed. These totals
+measure files moved to the trash; disk space is reclaimed when the trash is emptied.
+
 ## Other desktops
 
 Bind this command through your desktop's global shortcut settings:
