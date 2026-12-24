@@ -3,6 +3,7 @@
 # the Free Software Foundation; either version 2 of the License, or
 # (at your option) any later version.
 
+from datetime import date, timedelta
 import os
 import sys
 from types import SimpleNamespace
@@ -160,9 +161,8 @@ class TTrashCurrent(TestCase):
         try:
             assert "0.0 MB" in prefs.totals_label.get_text()
             self._confirm_file(TrashDialog.RESPONSE_TRASH)
-            assert prefs.totals_label.get_text() == (
-                "So far you've saved 0.0 MB of storage amounting to 3.0 mins"
-            )
+            assert prefs.totals_label.get_text() == trash_current._totals.text()
+            assert "3.0 mins." in prefs.totals_label.get_text()
         finally:
             prefs.destroy()
 
@@ -195,7 +195,29 @@ class TDeletionTotals(TestCase):
             with self.subTest(size=size, seconds=seconds):
                 config.set("plugins", "trash_current_saved_bytes", size)
                 config.set("plugins", "trash_current_saved_seconds", seconds)
-                assert trash_current._totals.text() == "So far you've saved " + expected
+                summary, message = trash_current._totals.text().split("\r\n\r\n")
+                assert summary == "So far you've saved " + expected + "."
+                assert message in trash_current._DAILY_MESSAGES
+
+    def test_daily_message_stays_the_same_across_updates_and_restarts(self):
+        with patch.object(trash_current, "date") as calendar:
+            calendar.today.return_value = date(2026, 12, 31)
+            message = trash_current._totals.text().split("\r\n\r\n")[-1]
+            trash_current._totals.add(2_000_000, 90)
+            assert trash_current._totals.text().endswith(message)
+            assert trash_current.DeletionTotals().text().endswith(message)
+
+    def test_daily_messages_cycle_across_year_boundary(self):
+        messages = []
+        with patch.object(trash_current, "date") as calendar:
+            for offset in range(11):
+                calendar.today.return_value = date(2026, 12, 28) + timedelta(
+                    days=offset
+                )
+                messages.append(trash_current._totals.text().split("\r\n\r\n")[-1])
+        assert len(set(messages[:10])) == 10
+        assert set(messages[:10]) == set(trash_current._DAILY_MESSAGES)
+        assert messages[10] == messages[0]
 
     def test_totals_persist_and_continue_after_restart(self):
         fd, filename = mkstemp()

@@ -5,6 +5,7 @@
 
 """Expose the normal trash confirmation for the current track over D-Bus."""
 
+from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -20,6 +21,19 @@ from quodlibet.util import trash
 
 BUS_NAME = "io.github.quodlibet.TrashCurrent"
 OBJECT_PATH = "/io/github/quodlibet/TrashCurrent"
+
+_DAILY_MESSAGES = (
+    _("😎 I know, right?"),
+    _("🙌 That's what I'm talking 'bout."),
+    _("😏 Pretty sweet, huh?"),
+    _("💅 All in a day's work."),
+    _("🥳 Look at you go!"),
+    _("😌 Feels good, doesn't it?"),
+    _("😁 Not too shabby, huh?"),
+    _("🎉 Well, look at that!"),
+    _("🍵 Go on, enjoy that for a second."),
+    _("🫶 Gotta love a little win."),
+)
 
 
 class DeletionTotals(GObject.GObject):
@@ -53,8 +67,12 @@ class DeletionTotals(GObject.GObject):
         return _(
             "So far you've saved %(storage)s of storage amounting to %(duration)s."
             "\r\n\r\n"
-            "🎉 I know, right?"
-        ) % {"storage": storage, "duration": time}
+            "%(message)s"
+        ) % {
+            "storage": storage,
+            "duration": time,
+            "message": _DAILY_MESSAGES[date.today().toordinal() % len(_DAILY_MESSAGES)],
+        }
 
 
 _totals = DeletionTotals()
