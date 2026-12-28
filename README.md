@@ -30,7 +30,7 @@ storage amounting to Y mins/Hrs”. Each track successfully trashed through this
 plugin adds its file size and duration; canceled or failed attempts add nothing.
 Totals update immediately and persist across restarts. Storage uses MB below
 1,000 MB and GB from that point; duration uses minutes below an hour and hours
-from that point. The closing emoji and message cycle through ten choices, one per
+from that point. The closing emoji and message cycle through thirteen choices, one per
 local calendar day, staying the same across restarts. Counting starts when this
 version is installed. These totals measure files moved to the trash; disk space
 is reclaimed when the trash is emptied.

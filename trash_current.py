@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 import dbus
 import dbus.service
-from gi.repository import GLib, GObject, Gtk
+from gi.repository import GLib, GObject, Gtk, Pango
 
 from quodlibet import _, app, config, print_w
 from quodlibet.plugins.events import EventPlugin
@@ -33,6 +33,9 @@ _DAILY_MESSAGES = (
     _("🎉 Well, look at that!"),
     _("🍵 Go on, enjoy that for a second."),
     _("🫶 Gotta love a little win."),
+    _("🚰 Let THAT sink in."),
+    _("✨ Make a habit of surprising yourself."),
+    _("🫂 Your past self would be proud."),
 )
 
 
@@ -258,14 +261,13 @@ class ShortcutPreferences(Gtk.Box):
         self.status.set_max_width_chars(55)
         self.pack_start(self.status, False, False, 0)
 
-        self.totals_label = Gtk.Label(label=_totals.text(), xalign=0)
+        self.totals_label = Gtk.Label(xalign=0)
         self.totals_label.set_line_wrap(True)
         self.totals_label.set_margin_top(12)
         self.totals_label.set_max_width_chars(55)
         self.pack_start(self.totals_label, False, False, 0)
-        handler = _totals.connect(
-            "changed", lambda totals: self.totals_label.set_text(totals.text())
-        )
+        self._update_totals(_totals)
+        handler = _totals.connect("changed", self._update_totals)
         self.connect("destroy", lambda *_: _totals.disconnect(handler))
 
         self.apply_button.connect(
@@ -283,6 +285,17 @@ class ShortcutPreferences(Gtk.Box):
             if self._backend is None:
                 row.set_sensitive(False)
         self.show_all()
+
+    def _update_totals(self, totals):
+        text = totals.text()
+        self.totals_label.set_text(text)
+        font = self.totals_label.get_pango_context().get_font_description()
+        size = Pango.attr_size_new(font.get_size() + 2 * Pango.SCALE)
+        # Pango attribute ranges use UTF-8 byte offsets.
+        size.start_index = len(text.rpartition("\r\n\r\n")[0].encode("utf-8")) + 4
+        attributes = Pango.AttrList()
+        attributes.insert(size)
+        self.totals_label.set_attributes(attributes)
 
     def _show_error(self, error):
         if isinstance(error, ValueError):

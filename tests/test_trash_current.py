@@ -209,15 +209,16 @@ class TDeletionTotals(TestCase):
 
     def test_daily_messages_cycle_across_year_boundary(self):
         messages = []
+        cycle_length = len(trash_current._DAILY_MESSAGES)
         with patch.object(trash_current, "date") as calendar:
-            for offset in range(11):
+            for offset in range(cycle_length + 1):
                 calendar.today.return_value = date(2026, 12, 28) + timedelta(
                     days=offset
                 )
                 messages.append(trash_current._totals.text().split("\r\n\r\n")[-1])
-        assert len(set(messages[:10])) == 10
-        assert set(messages[:10]) == set(trash_current._DAILY_MESSAGES)
-        assert messages[10] == messages[0]
+        assert len(set(messages[:cycle_length])) == cycle_length
+        assert set(messages[:cycle_length]) == set(trash_current._DAILY_MESSAGES)
+        assert messages[cycle_length] == messages[0]
 
     def test_totals_persist_and_continue_after_restart(self):
         fd, filename = mkstemp()
